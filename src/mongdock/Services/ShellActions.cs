@@ -48,38 +48,62 @@ public sealed class ShellActions : IShellActions
         catch (Exception ex) { Log.Error("절전 실패", ex); }
     }
 
-    public void Restart() => RunShutdown("/r /t 0", "다시 시작");
+    /// <summary>
+    /// 다시 시작 — 업데이트가 기다리고 있어도 설치하지 않음 (사용자 12-22: 로고 메뉴에 「업데이트 후 …」와 따로 있는 줄).
+    /// shutdown.exe 는 어떤 플래그로 끄는지 문서에 없어서 InitiateShutdown 을 SHUTDOWN_INSTALL_UPDATES 없이 직접 부름. 안 되면 예전처럼 shutdown.exe.
+    /// </summary>
+    public void Restart()
+    {
+        if (!Initiate(restart: true, installUpdates: false)) RunShutdown("/r /t 0", "다시 시작 (InitiateShutdown 실패 — shutdown.exe 로)");
+    }
 
-    public void Shutdown() => RunShutdown("/s /t 0", "시스템 종료");
+    /// <summary>시스템 종료 (완전 종료, 업데이트 설치 안 함). 안 되면 shutdown.exe.</summary>
+    public void Shutdown()
+    {
+        if (!Initiate(restart: false, installUpdates: false)) RunShutdown("/s /t 0", "시스템 종료 (InitiateShutdown 실패 — shutdown.exe 로)");
+    }
 
     /// <summary>업데이트를 설치하고 다시 시작 (시작 메뉴 「업데이트 후 다시 시작」과 같게). 안 되면 보통 다시 시작.</summary>
     public void RestartWithUpdates()
     {
-        if (!InitiateWithUpdates(restart: true)) RunShutdown("/r /t 0", "다시 시작 (업데이트 설치 요청 실패 — 보통으로)");
+        if (!Initiate(restart: true, installUpdates: true)) RunShutdown("/r /t 0", "다시 시작 (업데이트 설치 요청 실패 — 보통으로)");
     }
 
     /// <summary>업데이트를 설치하고 시스템 종료. 안 되면 보통 종료.</summary>
     public void ShutdownWithUpdates()
     {
-        if (!InitiateWithUpdates(restart: false)) RunShutdown("/s /t 0", "시스템 종료 (업데이트 설치 요청 실패 — 보통으로)");
+        if (!Initiate(restart: false, installUpdates: true)) RunShutdown("/s /t 0", "시스템 종료 (업데이트 설치 요청 실패 — 보통으로)");
     }
 
     private const uint SHUTDOWN_RESTART = 0x4, SHUTDOWN_POWEROFF = 0x8, SHUTDOWN_INSTALL_UPDATES = 0x40;
     private const uint SHTDN_REASON_MAJOR_OPERATINGSYSTEM = 0x00020000, SHTDN_REASON_MINOR_UPGRADE = 0x00000003, SHTDN_REASON_FLAG_PLANNED = 0x80000000;
+    private const uint SHTDN_REASON_MAJOR_OTHER = 0x00000000, SHTDN_REASON_MINOR_OTHER = 0x00000000;
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint InitiateShutdownW(string? machine, string? message, uint gracePeriod, uint flags, uint reason);
 
-    /// <summary>InitiateShutdown + SHUTDOWN_INSTALL_UPDATES (관리자 권한 필요 없음, 종료 권한만 켬). 성공하면 true.</summary>
-    private static bool InitiateWithUpdates(bool restart)
+    /// <summary>InitiateShutdown 플래그: 다시 시작/완전 종료(HYBRID 없음 = 빠른 시작 아님), 업데이트 설치는 「업데이트 후 …」 줄에서만. report-test --powermenu.</summary>
+    internal static uint ShutdownFlags(bool restart, bool installUpdates) =>
+        (restart ? SHUTDOWN_RESTART : SHUTDOWN_POWEROFF) | (installUpdates ? SHUTDOWN_INSTALL_UPDATES : 0);
+
+    /// <summary>InitiateShutdown (관리자 권한 필요 없음, 종료 권한만 켬). 성공하면 true.</summary>
+    private static bool Initiate(bool restart, bool installUpdates)
     {
-        string what = restart ? "업데이트 후 다시 시작" : "업데이트 후 시스템 종료";
+        string what = (restart, installUpdates) switch
+        {
+            (true, true) => "업데이트 후 다시 시작",
+            (false, true) => "업데이트 후 시스템 종료",
+            (true, false) => "다시 시작",
+            _ => "시스템 종료",
+        };
         try
         {
             Log.Info($"{what} 요청");
             if (!EnableShutdownPrivilege()) Log.Warn("종료 권한 켜기 실패 — 그래도 시도");
-            uint flags = (restart ? SHUTDOWN_RESTART : SHUTDOWN_POWEROFF) | SHUTDOWN_INSTALL_UPDATES;
-            uint err = InitiateShutdownW(null, null, 0, flags, SHTDN_REASON_MAJOR_OPERATINGSYSTEM | SHTDN_REASON_MINOR_UPGRADE | SHTDN_REASON_FLAG_PLANNED);
+            uint reason = installUpdates
+                ? SHTDN_REASON_MAJOR_OPERATINGSYSTEM | SHTDN_REASON_MINOR_UPGRADE | SHTDN_REASON_FLAG_PLANNED
+                : SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_MINOR_OTHER | SHTDN_REASON_FLAG_PLANNED;
+            uint err = InitiateShutdownW(null, null, 0, ShutdownFlags(restart, installUpdates), reason);
             if (err == 0) return true;
             Log.Warn($"{what}: InitiateShutdown 실패 {err}");
             return false;

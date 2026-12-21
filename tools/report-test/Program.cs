@@ -230,6 +230,7 @@ internal static class Program
         if (Array.IndexOf(args, "--settingsguard") >= 0) return SettingsGuardCheck();
         if (Array.IndexOf(args, "--toastclick") >= 0) return ToastClickCheck();
         if (Array.IndexOf(args, "--squirrel") >= 0) return SquirrelCheck(); // #43 스스로 업데이트하는 앱 핀 경로 (임시 폴더만) // #34 알림 클릭 → 알림 내용으로 (분석만, 실행 없음) // #33 설정 파일 보호 (임시 폴더만)
+        if (Array.IndexOf(args, "--powermenu") >= 0) return PowerMenuCheck(); // 로고 메뉴 전원 줄 순서·업데이트 설치 여부 (가짜 「업데이트 대기」, 종료 안 함)
         if (Array.IndexOf(args, "--plusrule") >= 0) return PlusRuleCheck(); // #41 독 ＋ 「지금 데스크톱에 새 창」 판정 (가짜 창 목록, 실행 없음)
         if (Array.IndexOf(args, "--idlehide") >= 0) return IdleHideCheck(); // #39 자동 숨김 독: 커서 정지 5초면 숨김 (가짜 커서·시각, 창·입력 없음)
         if (Array.IndexOf(args, "--clipcheck") >= 0) return ClipCheck(); // 0.6.3 문제 신고 영역 캡처·붙여넣기 (#13) — 실제 캡처 도구·클립보드는 안 건드림
@@ -2844,6 +2845,52 @@ internal static class Program
         var modes = s.Routines.Select(r => r.Desktop.Mode.ToString()).ToList();
         Console.WriteLine($"        열 곳: {string.Join(", ", modes)}");
         return string.Join(",", modes) == "New,Current,New,Current";
+    }
+
+    /// <summary>
+    /// --powermenu (사용자 12-22): 업데이트가 다시 시작을 기다릴 때 로고 메뉴 전원 줄이 「업데이트 후 다시 시작 / 업데이트 후 시스템 종료 / 다시 시작 / 시스템 종료」
+    /// 순서 4줄, 아닐 때 2줄인지, 보통 줄의 InitiateShutdown 플래그에 업데이트 설치(0x40)가 없는지. 실제로 끄거나 다시 시작하지 않음.
+    /// </summary>
+    private static int PowerMenuCheck()
+    {
+        int bad = 0;
+        void Ok(string what, bool ok) { Console.WriteLine($"  {(ok ? "통과" : "실패")}  {what}"); if (!ok) bad++; }
+        var tb = typeof(Mongdock.App).Assembly.GetType("Mongdock.Views.TopBarWindow")!;
+        var sa = typeof(Mongdock.App).Assembly.GetType("Mongdock.Services.ShellActions")!;
+        List<(string Label, bool Restart, bool Updates)> Items(bool pending) => ((System.Collections.IEnumerable)tb.GetMethod("PowerItems", Any)!.Invoke(null, new object[] { pending })!).Cast<object>()
+            .Select(o => ((string)o.GetType().GetProperty("Label")!.GetValue(o)!, (bool)o.GetType().GetProperty("Restart")!.GetValue(o)!, (bool)o.GetType().GetProperty("Updates")!.GetValue(o)!)).ToList();
+        uint Flags(bool restart, bool updates) => (uint)sa.GetMethod("ShutdownFlags", Any)!.Invoke(null, new object[] { restart, updates })!;
+
+        var up = Items(true);
+        Ok($"업데이트 대기 중 → 4줄 ({string.Join(" / ", up.Select(i => i.Label))})",
+            up.Select(i => i.Label).SequenceEqual(new[] { "업데이트 후 다시 시작…", "업데이트 후 시스템 종료…", "다시 시작…", "시스템 종료…" }));
+        Ok("업데이트 대기 중 → 동작 순서: 업데이트+재시작 / 업데이트+종료 / 재시작 / 종료",
+            up.Select(i => (i.Restart, i.Updates)).SequenceEqual(new[] { (true, true), (false, true), (true, false), (false, false) }));
+        var normal = Items(false);
+        Ok($"대기 중 아님 → 2줄 ({string.Join(" / ", normal.Select(i => i.Label))})",
+            normal.Select(i => i.Label).SequenceEqual(new[] { "다시 시작…", "시스템 종료…" }) && normal.All(i => !i.Updates));
+        Ok("보통 다시 시작 = RESTART(0x4)만, 업데이트 설치 플래그 없음", Flags(true, false) == 0x4);
+        Ok("보통 시스템 종료 = POWEROFF(0x8)만 (완전 종료, 업데이트 설치 없음)", Flags(false, false) == 0x8);
+        Ok("업데이트 후 다시 시작 = RESTART + INSTALL_UPDATES(0x40)", Flags(true, true) == 0x44);
+        Ok("업데이트 후 시스템 종료 = POWEROFF + INSTALL_UPDATES", Flags(false, true) == 0x48);
+        // 가짜 「업데이트 대기」(MONGDOCK_FAKE_UPDATE_PENDING) 로 메뉴가 실제로 고르는 상태
+        var wu = typeof(Mongdock.App).Assembly.GetType("Mongdock.Services.WindowsUpdateState")!;
+        string? old = Environment.GetEnvironmentVariable("MONGDOCK_FAKE_UPDATE_PENDING");
+        Environment.SetEnvironmentVariable("MONGDOCK_FAKE_UPDATE_PENDING", "1");
+        try { Ok("가짜 업데이트 대기 → RestartPending = 예 → 4줄", (bool)wu.GetMethod("RestartPending")!.Invoke(null, null)! && Items(true).Count == 4); }
+        finally { Environment.SetEnvironmentVariable("MONGDOCK_FAKE_UPDATE_PENDING", old); }
+        // 모든 언어: 4줄 글자가 비어 있지 않고 서로 다르며, 한국어가 아닌 언어는 번역됨(한국어 원문 그대로가 아님)
+        var ko = Items(true).Select(i => i.Label).ToList();
+        foreach (var (code, _) in Mongdock.Loc.Languages)
+        {
+            Mongdock.Loc.Init(code);
+            var labels = Items(true).Select(i => i.Label).ToList();
+            bool translated = code == "ko" || labels.Zip(ko).All(p => p.First != p.Second);
+            Ok($"{code}: 4줄 번역 ({string.Join(" / ", labels)})", labels.All(l => l.Length > 0) && labels.Distinct().Count() == 4 && translated);
+        }
+        Mongdock.Loc.Init("ko");
+        Console.WriteLine(bad == 0 ? "  모두 통과" : $"  실패 {bad}개");
+        return bad == 0 ? 0 : 1;
     }
 
     /// <summary>--plusrule (#41): NewWindowApps.CanOpenNew·NewWindowArg — 어떤 앱 아이콘에 ＋가 나오는지 (가짜 창, 실행·창 없음).</summary>

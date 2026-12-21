@@ -870,7 +870,10 @@ public partial class TopBarWindow : Window
         return true;
     }
 
-    /// <summary>로고 메뉴 전원 줄 (메뉴 글자, 확인 카드 제목·본문·버튼). 업데이트가 다시 시작을 기다리면 시작 메뉴처럼 「업데이트 후 …」 (0.6.2).</summary>
+    /// <summary>
+    /// 로고 메뉴 전원 줄 (메뉴 글자, 확인 카드 제목·본문·버튼). 업데이트가 다시 시작을 기다리면 시작 메뉴처럼 「업데이트 후 …」 (0.6.2)
+    /// + 업데이트 없이 「다시 시작」「시스템 종료」도 (사용자 12-22, 이 순서 그대로 4줄). 보통 줄은 업데이트를 설치하지 않음(ShellActions.Restart).
+    /// </summary>
     internal sealed record PowerItem(bool Restart, bool Updates, string Label, string Title, string Body, string Button);
 
     internal static IReadOnlyList<PowerItem> PowerItems(bool updatePending) => updatePending
@@ -880,6 +883,8 @@ public partial class TopBarWindow : Window
                 Loc.T("업데이트를 설치하는 동안 몇 분 걸릴 수 있어요. 저장하지 않은 작업은 사라질 수 있어요."), Loc.T("업데이트 후 다시 시작")),
             new PowerItem(false, true, Loc.T("업데이트 후 시스템 종료…"), Loc.T("업데이트를 설치하고 시스템을 종료할까요?"),
                 Loc.T("업데이트를 설치하는 동안 몇 분 걸릴 수 있어요. 저장하지 않은 작업은 사라질 수 있어요."), Loc.T("업데이트 후 종료")),
+            new PowerItem(true, false, Loc.T("다시 시작…"), Loc.T("지금 컴퓨터를 다시 시작할까요?"), Loc.T("저장하지 않은 작업은 사라질 수 있어요."), Loc.T("다시 시작")),
+            new PowerItem(false, false, Loc.T("시스템 종료…"), Loc.T("지금 시스템을 종료할까요?"), Loc.T("저장하지 않은 작업은 사라질 수 있어요."), Loc.T("종료")),
         }
         : new[]
         {
