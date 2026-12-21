@@ -1666,8 +1666,12 @@ internal static partial class Program
                     var over = groupCell.TranslatePoint(new Point(groupCell.ActualWidth / 2, groupCell.ActualHeight / 2), w);
                     panelType.GetMethod("UpdateDrag", Any)!.Invoke(w, new object[] { over });
                     Pump(250);
-                    double sc = groupCell.RenderTransform is ScaleTransform stt ? stt.ScaleX : 1;
-                    Check($"끌기: 폴더 칸 위에서 1.08배 + 진한 테두리 ({sc:0.00}배)", Math.Abs(sc - 1.08) < 0.01);
+                    // #25: 0.6.3(사용자 10-13 「강조는 한 가지만」)부터 칸 전체가 아니라 폴더 그림만 1.08배 + 연보라 테두리 — 시험이 옛 칸 배율을 보고 있었음
+                    var dragNow = panelType.GetField("_drag", Any)!.GetValue(w)!;
+                    var part = dragNow.GetType().GetField("HighlightPart")!.GetValue(dragNow) as FrameworkElement;
+                    double sc = part?.RenderTransform is ScaleTransform stt ? stt.ScaleX : 1;
+                    double cellSc = groupCell.RenderTransform is ScaleTransform cst ? cst.ScaleX : 1;
+                    Check($"끌기: 폴더 칸 위에서 폴더 그림만 1.08배 ({sc:0.00}배, 칸 {cellSc:0.00}배)", part is not null && part != groupCell && Math.Abs(sc - 1.08) < 0.01 && Math.Abs(cellSc - 1) < 0.01);
                     panelType.GetMethod("EndDrag", Any)!.Invoke(w, new object[] { false });
                     Pump(500);
                 }
