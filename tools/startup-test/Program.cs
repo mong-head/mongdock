@@ -19,6 +19,16 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // #19: 시험이 남기는 로그(시작 프로그램 등록·업데이트 전 백업 등)가 실제 몽독 로그(%APPDATA%\mongdock\logs)에 섞이지 않게
+        // 데이터 폴더(로그 포함)를 이 실행만의 임시 폴더로 — AppInfo·Log 를 건드리기 전에. 아래 각 시험이 자기 폴더를 다시 정하면 그것이 우선.
+        string runDir = Path.Combine(Path.GetTempPath(), "mongdock-startup-test-" + Guid.NewGuid().ToString("N"));
+        Environment.SetEnvironmentVariable("MONGDOCK_DATA_DIR", runDir);
+        try { return Run(args); }
+        finally { try { Directory.Delete(runDir, recursive: true); } catch { } }
+    }
+
+    private static int Run(string[] args)
+    {
         // 설정 옮기기 시험은 별도 실행: 데이터 폴더를 임시 폴더로 (AppInfo 를 건드리기 전에)
         if (args.Contains("--transfer")) return TransferTests();
         if (args.Contains("--pins")) return PinsPreview();
