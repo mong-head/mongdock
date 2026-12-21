@@ -75,6 +75,7 @@ public sealed class ShellActions : IShellActions
         if (!Initiate(restart: false, installUpdates: true)) RunShutdown("/s /t 0", "시스템 종료 (업데이트 설치 요청 실패 — 보통으로)");
     }
 
+    private const uint ERROR_SHUTDOWN_USERS_LOGGED_ON = 1191;
     private const uint SHUTDOWN_RESTART = 0x4, SHUTDOWN_POWEROFF = 0x8, SHUTDOWN_INSTALL_UPDATES = 0x40;
     private const uint SHTDN_REASON_MAJOR_OPERATINGSYSTEM = 0x00020000, SHTDN_REASON_MINOR_UPGRADE = 0x00000003, SHTDN_REASON_FLAG_PLANNED = 0x80000000;
     private const uint SHTDN_REASON_MAJOR_OTHER = 0x00000000, SHTDN_REASON_MINOR_OTHER = 0x00000000;
@@ -106,6 +107,8 @@ public sealed class ShellActions : IShellActions
             uint err = InitiateShutdownW(null, null, 0, ShutdownFlags(restart, installUpdates), reason);
             if (err == 0) return true;
             Log.Warn($"{what}: InitiateShutdown 실패 {err}");
+            // 다른 사용자가 로그인해 있음(1191): shutdown.exe 도 같은 이유로 실패하고, 보통 줄이 업데이트를 설치할 수도 있으니 넘기지 않음 (리뷰 12-22)
+            if (err == ERROR_SHUTDOWN_USERS_LOGGED_ON) return true;
             return false;
         }
         catch (Exception ex)
